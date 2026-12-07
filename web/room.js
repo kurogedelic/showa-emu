@@ -289,7 +289,7 @@ function drawOsd(q, fps) {
   if (!osdOn) { if (screenTex) screenTex.needsUpdate = true; return; }
   const off = detuneVal() * 0.9;                 // 同調ずれ (MHz)
   const lock = q > 0.55, hlock = q > 0.3;
-  g.font = 'bold 16px ui-monospace, Menlo, monospace';
+  g.font = 'bold 16px system-ui, sans-serif';
   g.textBaseline = 'top';
   g.lineJoin = 'round';
 
@@ -394,7 +394,7 @@ function applyHud() {
 // ホバーで出る HUD。HUD の上にカーソルがある間は消さず、離れて少し経ってから閉じる
 // on=false のとき now=true なら即座に閉じる。
 // 遅延は「対象から HUD へカーソルを移す一瞬」を拾うためだけに使う。
-function autoHideHud(el, delay = 220) {
+function autoHideHud(el, delay = 450) {
   if (!el) return () => {};
   let timer = 0;
   const show = (on, now) => {
@@ -1270,7 +1270,7 @@ function drawCartLabel(title) {
   g.strokeStyle = 'rgba(0,0,0,0.4)';
   g.strokeRect(9, 7, 66, 21);
   g.fillStyle = '#444';
-  g.font = 'bold 15px ui-monospace, Menlo, monospace';
+  g.font = 'bold 15px system-ui, sans-serif';
   g.textBaseline = 'middle';
   g.fillText('HVC', 20, 18);
   // タイトル
@@ -2451,16 +2451,15 @@ function bindPointer(canvas) {
     if (what !== hovering) {
       hovering = what;
       showCartHud(what === 'cart', e);
-      showTvHud(what === 'crt', e, true);     // 別のものに移ったら即消す
-      showFcHud(what === 'famicom', e, true);
+      // 別のものに移ったら即消す。何もない所へ出ただけなら少し待つ (パネルへ手を伸ばす途中)
+      const now = what !== null;
+      showTvHud(what === 'crt', e, now);
+      showFcHud(what === 'famicom', e, now);
       canvas.style.cursor = spray.on ? 'crosshair' : (what ? 'grab' : '');
     } else if (what === 'cart') {
-      placeCartHud(e);
-    } else if (what === 'famicom') {
-      placeHudAt(fcHud.el, e);
-    } else if (what === 'crt') {
-      placeHudAt(hud.panel, e);
+      placeCartHud(e);       // 傾きゲージは見るだけなのでカーソルについていく
     }
+    // テレビとファミコンのパネルは出た場所に留まる (中のつまみやボタンに手が届くように)
   });
 
   const end = () => {
