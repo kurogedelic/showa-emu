@@ -9,7 +9,7 @@
 
 Forked from [GOROman/cluade-famicom-emu](https://github.com/GOROman/cluade-famicom-emu).
 
-The bundled default ROM, `nobunaga.nes`, is an original game by [kurogedelic](https://github.com/kurogedelic). You can also load your own `.nes` file from the browser.
+The default cartridge is **DROVIUS**, an original 3D shooter by [kurogedelic](https://github.com/kurogedelic) for the [HARB1](#harb1-cartridge) cartridge. The original game `nobunaga.nes` is bundled too (`?rom=assets/roms/nobunaga.nes`). You can also load your own `.nes` file from the browser.
 
 ## The idea
 
@@ -69,11 +69,28 @@ web/
   ├─ sfx.js            room sound effects
   ├─ layout.js         room/layout helpers
   ├─ audio-worklet.js  APU playback
+  ├─ harb.js           HARB1 cartridge host (runs drovius.wasm)
+  ├─ drovius.wasm      DROVIUS, built from HARB1 pi/harb-copter (build_web.sh)
   ├─ nes.js / nes.wasm Emscripten output
   └─ vendor/           three.js + cannon-es dependencies
 ```
 
 The emulator core is compiled from C++ to WebAssembly with Emscripten. The 3D layer uses plain ES modules, `three.js` and `cannon-es`; it has no separate bundling step.
+
+## HARB1 cartridge
+
+HARB1 is a Famicom cartridge where a Raspberry Pi renders every frame and an RP2350B on the
+cartridge serves it to the PPU. The Famicom's 6502 only runs a 1 KiB display program: it copies
+palette, attributes and OAM from a mailbox in the cartridge and reports the pads every NMI.
+The cartridge switches CHR every 64 lines by counting PPU A12 rises and double-buffers frames.
+
+Here, `core/cartridge.cpp` (`MapperHarb`) plays the RP2350B (firmware Rev.B, famicart mode) and
+`web/harb.js` plays the Pi: on each pad report it resumes `drovius.wasm` for one game step
+(the game is built with Asyncify and unwinds at the end of each step) and passes its frame,
+sprite page and mailbox to the cartridge. The game's sound goes through the cartridge audio pins.
+
+`drovius.nes` is an ordinary iNES image (mapper 0, the display program mirrored) with `HARB` in
+header bytes 8-11; other emulators run it as the plain display test cartridge.
 
 ## Build
 
@@ -96,4 +113,4 @@ Bundled libraries:
 - [three.js](https://threejs.org/) r180 — MIT
 - [cannon-es](https://github.com/pmndrs/cannon-es) 0.20 — MIT
 
-`web/assets/roms/nobunaga.nes` is © kurogedelic. The rest of this repository follows the MIT license unless otherwise noted.
+`web/assets/roms/nobunaga.nes`, `web/assets/roms/drovius.nes` and `web/drovius.wasm` (DROVIUS) are © kurogedelic. The rest of this repository follows the MIT license unless otherwise noted.

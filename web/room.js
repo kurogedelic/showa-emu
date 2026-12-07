@@ -797,14 +797,47 @@ function buildRoom() {
   shoji.position.set(0.35, 1.0 - ROOM_H / 2, WALL_T / 2 + 0.02);
   rightWall.add(shoji);
 
-  // 天井 (竿縁天井)
-  const ceil = new THREE.Mesh(
-    new THREE.PlaneGeometry(ROOM_W, ROOM_D),
-    new THREE.MeshStandardMaterial({ color: 0x7d6a4e, roughness: 1 })
-  );
+  // 天井 (竿縁天井: 杉板に細い竿縁が 450mm おき、壁ぎわに回り縁)
+  const ceilGrain = woodTexture({ base: '#8a7354', ink: '60,40,22', seed: 3 });
+  const ceilWood = woodMaterial(ceilGrain, { repeat: [3, 6], gloss: 0 });
+  ceilWood.roughness = 0.95;
+  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_W, ROOM_D), ceilWood);
   ceil.position.y = ROOM_H;
   ceil.rotation.x = Math.PI / 2;
   room.add(ceil);
+  const trimGrain = woodTexture({ base: '#7a5a36', ink: '50,30,14', seed: 5 });
+  const trim = woodMaterial(trimGrain, { repeat: [4, 1], gloss: 0.2 });
+  const post = woodMaterial(trimGrain, { vertical: true, repeat: [1, 3], gloss: 0.2 });
+  for (let x = -ROOM_W / 2 + 0.455; x < ROOM_W / 2 - 0.1; x += 0.455) {
+    const sao = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.02, ROOM_D), trim);
+    sao.position.set(x, ROOM_H - 0.01, 0);
+    room.add(sao);
+  }
+
+  // 壁の造作 (壁の子にするので、倒れるときは一緒に倒れる):
+  // 畳寄せ (床ぎわ)、長押 (鴨居の上の化粧材)、回り縁 (天井ぎわ)、奥の角に柱
+  const trimOn = (wall, len) => {
+    const at = (w, h, d, y, z = 0) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), trim);
+      m.position.set(0, y - ROOM_H / 2, WALL_T / 2 + d / 2 + z);
+      m.castShadow = m.receiveShadow = true;
+      wall.add(m);
+      return m;
+    };
+    at(len, 0.045, 0.012, 0.0225);             // 畳寄せ
+    at(len, 0.075, 0.03, 1.93);                // 長押
+    at(len, 0.03, 0.02, 1.885, -0.012);        // その下の鴨居の見付け
+    at(len, 0.04, 0.022, ROOM_H - 0.02);       // 回り縁
+  };
+  trimOn(walls[0], ROOM_W);
+  trimOn(walls[1], ROOM_D);
+  trimOn(walls[2], ROOM_D);
+  for (const [wall, x] of [[walls[1], ROOM_D / 2 - 0.0525], [walls[2], -ROOM_D / 2 + 0.0525]]) {
+    const p = new THREE.Mesh(new THREE.BoxGeometry(0.105, ROOM_H, 0.04), post);
+    p.position.set(x, 0, WALL_T / 2 + 0.02);
+    p.castShadow = p.receiveShadow = true;
+    wall.add(p);
+  }
 
   return room;
 }
@@ -842,41 +875,305 @@ function buildOutside() {
   scene.add(groundMesh);
 }
 
+// 木目 (板目)。ゆるく波打つ年輪 + 細かい導管。横に走るので、縦に使う板は回して貼る
+function woodTexture({ base = '#6b4526', ink = '40,22,10', seed = 7, w = 512, h = 256 } = {}) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.fillStyle = base;
+  g.fillRect(0, 0, w, h);
+  let s = seed;
+  const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 70; i++) {
+    const y0 = rnd() * h, amp = 2 + rnd() * 9, f = 0.004 + rnd() * 0.012, ph = rnd() * 6.28;
+    g.strokeStyle = `rgba(${ink},${0.06 + rnd() * 0.22})`;
+    g.lineWidth = 0.5 + rnd() * 2.2;
+    g.beginPath();
+    for (let x = 0; x <= w; x += 6) {
+      const y = y0 + Math.sin(x * f + ph) * amp + Math.sin(x * f * 3.3 + ph * 2) * amp * 0.25;
+      if (x) g.lineTo(x, y); else g.moveTo(x, y);
+    }
+    g.stroke();
+  }
+  for (let i = 0; i < 2600; i++) {
+    g.fillStyle = `rgba(${ink},${rnd() * 0.14})`;
+    g.fillRect(rnd() * w, rnd() * h, 2 + rnd() * 14, 0.8);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  return t;
+}
+
+// ラッカー塗りの化粧板 (昭和の家具のツヤ)。vertical: 木目を縦に
+function woodMaterial(tex, { vertical = false, repeat = [1, 1], color = 0xffffff, gloss = 0.55 } = {}) {
+  const t = tex.clone();
+  t.needsUpdate = true;
+  t.repeat.set(repeat[0], repeat[1]);
+  if (vertical) { t.rotation = Math.PI / 2; t.center.set(0.5, 0.5); }
+  return new THREE.MeshPhysicalMaterial({
+    map: t, color, roughness: 0.42, clearcoat: gloss, clearcoatRoughness: 0.28,
+  });
+}
+
+// テレビ台 (620 x 440 x 天板上面 471.5mm)。昭和50年代によくあった、木目の箱に
+// ガラスの引き戸、上段は開いた棚、先細りの短い脚。寸法の外形は剛体と同じ
 function buildTvStand() {
-  // テレビ台 (600 x 420 x 450h)
   const g = new THREE.Group();
-  const wood = new THREE.MeshStandardMaterial({ color: 0x6b4526, roughness: 0.55 });
-  // roundedBox(w, h, d) は X=w / Y=h / Z=d。回すと天板が縦板になるので回さない
-  const top = new THREE.Mesh(roundedBox(0.62, 0.035, 0.44, 0.008), wood);
+  const grain = woodTexture({ base: '#6a4122', seed: 11 });
+  const topWood = woodMaterial(grain, { repeat: [1.2, 1] });
+  const sideWood = woodMaterial(grain, { vertical: true, repeat: [1, 0.8] });
+  const shelfWood = woodMaterial(grain, { repeat: [1, 0.6], color: 0xd8c8b8 });
+  const inner = new THREE.MeshStandardMaterial({ color: 0x3a2414, roughness: 0.8 });
+  const brass = new THREE.MeshStandardMaterial({ color: 0xc9a24a, roughness: 0.3, metalness: 0.9 });
+  const rail = new THREE.MeshStandardMaterial({ color: 0x2a1a10, roughness: 0.5 });
+  const glass = new THREE.MeshPhysicalMaterial({
+    color: 0xcfe0dc, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.18,
+    clearcoat: 1, depthWrite: false,
+  });
+  const box = (w, h, d, mat, x, y, z, shadow = true) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x, y, z);
+    m.castShadow = shadow;
+    m.receiveShadow = true;
+    g.add(m);
+    return m;
+  };
+
+  // 天板: 角の丸い厚板。上面がちょうど 0.4715 (roundedBox はベベル 4mm 分ふくらむ)
+  const top = new THREE.Mesh(roundedBox(0.62, 0.035, 0.44, 0.008), topWood);
   top.position.y = 0.45;
   top.castShadow = top.receiveShadow = true;
   g.add(top);
-  const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.02, 0.38), wood);
-  shelf.position.y = 0.16;
-  shelf.receiveShadow = true;
-  g.add(shelf);
-  for (const [x, z] of [[-0.28, -0.19], [0.28, -0.19], [-0.28, 0.19], [0.28, 0.19]]) {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.45, 0.035), wood);
-    leg.position.set(x, 0.225, z);
+
+  // 箱: 側板 / 底板 / 背板 / 中段 (脚の上 70mm から天板の下まで)
+  const Y0 = 0.07, Y1 = 0.4285, CH = Y1 - Y0, CY = (Y0 + Y1) / 2;
+  for (const x of [-0.29, 0.29]) box(0.022, CH, 0.42, sideWood, x, CY, 0);
+  box(0.558, 0.02, 0.41, shelfWood, 0, Y0 + 0.01, 0.005);
+  box(0.558, CH, 0.006, inner, 0, CY, -0.207, false);
+  box(0.558, 0.018, 0.40, shelfWood, 0, 0.258, 0.008);
+  // 前框 (天板の下と中段の前に通る見付け)
+  box(0.558, 0.022, 0.02, topWood, 0, Y1 - 0.011, 0.2);
+  box(0.558, 0.018, 0.02, topWood, 0, 0.258, 0.2);
+  // 台輪 (足元の幕板、少し引っ込める)
+  box(0.60, 0.035, 0.02, sideWood, 0, Y0 + 0.0175, 0.19);
+
+  // 下段: ガラスの引き戸 2 枚 (前後 2 本のレール。右の戸が手前)
+  const DOOR_Y0 = Y0 + 0.024, DOOR_Y1 = 0.247, DH = DOOR_Y1 - DOOR_Y0;
+  box(0.558, 0.006, 0.024, rail, 0, DOOR_Y0 - 0.003, 0.196, false);
+  box(0.558, 0.006, 0.024, rail, 0, DOOR_Y1 + 0.003, 0.196, false);
+  for (const [x, z, pull] of [[-0.133, 0.192, 0.11], [0.133, 0.201, -0.11]]) {
+    const pane = new THREE.Mesh(new THREE.BoxGeometry(0.29, DH, 0.004), glass);
+    pane.position.set(x, DOOR_Y0 + DH / 2, z);
+    pane.renderOrder = 2;
+    g.add(pane);
+    // 引き手: 真鍮の細い縦金具
+    box(0.006, 0.05, 0.004, brass, x + pull, DOOR_Y0 + DH / 2, z + 0.004, false);
+  }
+  // 中にしまってあるもの (ガラス越しに見える): 本と雑誌の束
+  const books = [[0x7a2b22, 0.024, 0.15], [0x2c4a6e, 0.03, 0.14], [0xc9b27a, 0.018, 0.16],
+                 [0x3c5a34, 0.026, 0.13], [0x8c6a2a, 0.022, 0.15], [0x5a2d52, 0.02, 0.12]];
+  let bx = -0.25;
+  for (const [col, w, h] of books) {
+    box(w, h, 0.11, new THREE.MeshStandardMaterial({ color: col, roughness: 0.85 }), bx + w / 2, Y0 + 0.02 + h / 2, -0.12, false);
+    bx += w + 0.002;
+  }
+  const mags = new THREE.MeshStandardMaterial({ color: 0xe8e0cc, roughness: 0.9 });
+  for (let i = 0; i < 4; i++) box(0.2, 0.008, 0.26, mags, 0.13, Y0 + 0.024 + i * 0.008, -0.05 + (i % 2) * 0.006, false);
+
+  // 脚: 先細りの丸脚を少し外に開いて、先に真鍮の石突き
+  for (const [x, z] of [[-0.265, -0.17], [0.265, -0.17], [-0.265, 0.17], [0.265, 0.17]]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.011, Y0, 14), sideWood);
+    leg.position.set(x, Y0 / 2, z);
+    leg.rotation.z = Math.sign(x) * -0.12;
+    leg.rotation.x = Math.sign(z) * 0.08;
     leg.castShadow = true;
     g.add(leg);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.0115, 0.011, 0.012, 14), brass);
+    cap.position.set(x + Math.sign(x) * 0.004, 0.006, z + Math.sign(z) * 0.003);
+    g.add(cap);
   }
   return g;
 }
 
+// レース編みのテレビカバー (白、縁はスカラップ)。透ける所はアルファで抜く
+function laceTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 384;
+  const g = c.getContext('2d');
+  const W = c.width, H = c.height, edge = 30;
+  g.fillStyle = 'rgba(250,247,238,0.97)';
+  // スカラップの縁どり
+  g.beginPath();
+  g.moveTo(edge, edge);
+  const step = 32;
+  for (let x = edge; x < W - edge; x += step) g.arc(x + step / 2, edge, step / 2, Math.PI, 0);
+  for (let y = edge; y < H - edge; y += step) g.arc(W - edge, y + step / 2, step / 2, -Math.PI / 2, Math.PI / 2);
+  for (let x = W - edge; x > edge; x -= step) g.arc(x - step / 2, H - edge, step / 2, 0, Math.PI);
+  for (let y = H - edge; y > edge; y -= step) g.arc(edge, y - step / 2, step / 2, Math.PI / 2, -Math.PI / 2);
+  g.fill();
+  // 網目: 透かしの円と菱形
+  g.globalCompositeOperation = 'destination-out';
+  for (let y = edge + 26; y < H - edge - 10; y += 26) {
+    for (let x = edge + 26; x < W - edge - 10; x += 26) {
+      g.beginPath();
+      g.arc(x, y, 8, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  // 真ん中の花模様 (詰んだ所)
+  g.globalCompositeOperation = 'source-over';
+  g.fillStyle = 'rgba(250,247,238,1)';
+  for (let k = 0; k < 8; k++) {
+    const a = (k / 8) * Math.PI * 2;
+    g.beginPath();
+    g.ellipse(W / 2 + Math.cos(a) * 46, H / 2 + Math.sin(a) * 46, 30, 13, a, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.beginPath(); g.arc(W / 2, H / 2, 24, 0, Math.PI * 2); g.fill();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+// こけし (テレビの上の置物)。胴に赤い菊の帯
+function buildKokeshi() {
+  const g = new THREE.Group();
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 128;
+  const x = c.getContext('2d');
+  x.fillStyle = '#e8cf9a'; x.fillRect(0, 0, 128, 128);
+  x.fillStyle = '#b8282a';
+  for (const y of [18, 104]) x.fillRect(0, y, 128, 6);
+  for (let i = 0; i < 4; i++) {
+    const cx = 16 + i * 32, cy = 62;
+    for (let k = 0; k < 6; k++) {
+      const a = k / 6 * Math.PI * 2;
+      x.beginPath(); x.ellipse(cx + Math.cos(a) * 9, cy + Math.sin(a) * 9, 8, 4, a, 0, Math.PI * 2); x.fill();
+    }
+  }
+  x.fillStyle = '#2f6b3a'; x.fillRect(0, 86, 128, 4);
+  const bodyTex = new THREE.CanvasTexture(c);
+  bodyTex.colorSpace = THREE.SRGBColorSpace;
+  const wood = new THREE.MeshStandardMaterial({ map: bodyTex, roughness: 0.6 });
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.016, 0.07, 18), wood);
+  body.position.y = 0.035;
+  body.castShadow = true;
+  g.add(body);
+  const face = new THREE.MeshStandardMaterial({ color: 0xf0dcb4, roughness: 0.55 });
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.019, 18, 14), face);
+  head.scale.set(1, 0.92, 0.95);
+  head.position.y = 0.088;
+  head.castShadow = true;
+  g.add(head);
+  const hair = new THREE.Mesh(
+    new THREE.SphereGeometry(0.0195, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.48),
+    new THREE.MeshStandardMaterial({ color: 0x141210, roughness: 0.5 })
+  );
+  hair.position.y = 0.0885;
+  hair.rotation.x = -0.35;
+  g.add(hair);
+  const ink = new THREE.MeshBasicMaterial({ color: 0x1a1512 });
+  for (const sx of [-0.007, 0.007]) {
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.0012, 0.001), ink);
+    eye.position.set(sx, 0.087, 0.0178);
+    g.add(eye);
+  }
+  const lips = new THREE.Mesh(new THREE.BoxGeometry(0.003, 0.002, 0.001), new THREE.MeshBasicMaterial({ color: 0xb8282a }));
+  lips.position.set(0, 0.078, 0.0172);
+  g.add(lips);
+  return g;
+}
+
 // 14型ブラウン管テレビ (筐体 420 x 380 x 400、画面 約 280 x 210)
-// 造形はシンプルに: 箱 + 黒いベゼル + 少しふくらんだ画面だけ
+// 前半分の箱 + 絞った後ろ + 黒いベゼル + 画面。下にスピーカーとチャンネルボタン、上にレースとこけし
 function buildCrt() {
   const g = new THREE.Group();
   const W = 0.42, H = 0.38, D = 0.40;
   const body = new THREE.MeshStandardMaterial({ color: 0x1c1c1e, roughness: 0.55 });
   const dark = new THREE.MeshStandardMaterial({ color: 0x0d0d0f, roughness: 0.4 });
 
-  // 筐体 (前面は開口、後ろは絞る)
-  const cab = new THREE.Mesh(roundedBox(W, H, D, 0.022), body);
-  cab.position.set(0, H / 2, 0);
+  // 筐体: 前半分は角の丸い箱、後ろ半分はブラウン管のお尻に合わせて上と左右を絞る
+  // (底は平ら。背面の端子 (ANT / AC) がちょうど絞った背板に来る)
+  const FRONT_D = 0.21;
+  const cab = new THREE.Mesh(roundedBox(W, H, FRONT_D, 0.022), body);
+  cab.position.set(0, H / 2, D / 2 - FRONT_D / 2);
   cab.castShadow = cab.receiveShadow = true;
   g.add(cab);
+  {
+    const BW = W * 0.93, BH = H * 0.9, BD = D - FRONT_D + 0.01;
+    const geo = new THREE.BoxGeometry(BW, BH, BD, 1, 1, 1);
+    geo.translate(0, BH / 2, 0);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      if (pos.getZ(i) < 0) {                 // 背面側の 4 頂点を絞る
+        pos.setX(i, pos.getX(i) * 0.72);
+        pos.setY(i, pos.getY(i) * 0.74);
+      }
+    }
+    geo.computeVertexNormals();
+    const bell = new THREE.Mesh(geo, body);
+    bell.position.set(0, 0.004, -D / 2 + BD / 2);
+    bell.castShadow = bell.receiveShadow = true;
+    g.add(bell);
+    // 背板: 放熱スリットと銘板
+    const backZ = -D / 2 - 0.0006;
+    for (let i = 0; i < 7; i++) {
+      const slot = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.0035, 0.001), dark);
+      slot.position.set(0, 0.17 + i * 0.011, backZ);
+      slot.rotation.y = Math.PI;
+      g.add(slot);
+    }
+    const plate = new THREE.Mesh(
+      new THREE.BoxGeometry(0.06, 0.03, 0.001),
+      new THREE.MeshStandardMaterial({ color: 0xb9b6ac, roughness: 0.35, metalness: 0.6 })
+    );
+    plate.position.set(0, 0.075, backZ);
+    g.add(plate);
+  }
+
+  // 画面の下: 左にスピーカーのスリット、右にチャンネルの押しボタン列と電源
+  {
+    const FZ = D / 2 + 0.0115;               // ベゼル前面のすぐ手前
+    for (let i = 0; i < 5; i++) {
+      const s = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.0028, 0.002), new THREE.MeshStandardMaterial({ color: 0x050506, roughness: 0.9 }));
+      s.position.set(-0.115, 0.024 + i * 0.0075, FZ);
+      g.add(s);
+    }
+    const silver = new THREE.MeshStandardMaterial({ color: 0xc8c6c0, roughness: 0.3, metalness: 0.75 });
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.024, 0.002), new THREE.MeshStandardMaterial({ color: 0x2a2a2d, roughness: 0.4, metalness: 0.3 }));
+    strip.position.set(0.075, 0.038, FZ);
+    g.add(strip);
+    for (let i = 0; i < 8; i++) {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(0.0125, 0.013, 0.005), silver);
+      b.position.set(0.012 + i * 0.0145, 0.038, FZ + 0.002);
+      g.add(b);
+    }
+    const power = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.016, 0.006), silver);
+    power.position.set(0.172, 0.038, FZ + 0.002);
+    g.add(power);
+    const led = new THREE.Mesh(new THREE.SphereGeometry(0.0022, 10, 8), new THREE.MeshStandardMaterial({ color: 0x5a0d0d, emissive: 0xff2a1a, emissiveIntensity: 0.8 }));
+    led.position.set(0.172, 0.054, FZ + 0.001);
+    g.add(led);
+  }
+
+  // 天面: レースのテレビカバーと、こけし
+  {
+    const doily = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.34, 0.2),
+      new THREE.MeshStandardMaterial({ map: laceTexture(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.95 })
+    );
+    doily.rotation.x = -Math.PI / 2;
+    doily.position.set(0, H + 0.0052, D / 2 - FRONT_D / 2 + 0.005);   // 天面は H + ベベル 4mm
+    doily.receiveShadow = true;
+    g.add(doily);
+    const kokeshi = buildKokeshi();
+    kokeshi.position.set(0.13, H + 0.0055, D / 2 - 0.07);
+    kokeshi.rotation.y = -0.35;
+    g.add(kokeshi);
+  }
 
   // 前面パネル: 画面まわりの黒いベゼル (角丸で窓を抜く)
   const SX = 0, SY = H * 0.53;

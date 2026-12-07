@@ -394,4 +394,30 @@ API int nes_has_battery() {
     return (g_nes && g_nes->mapper && g_nes->mapper->hasBattery()) ? 1 : 0;
 }
 
+// ---- HARB1 famicart: the host (drovius.wasm via JS) feeds the cart ----
+alignas(4) static uint8_t g_harbBuf[16384];
+static nes::Mapper* harb() { return (g_nes && g_nes->mapper) ? nes::harbMapper(g_nes->mapper.get()) : nullptr; }
+// nametable RAM (2 KiB), for tests and the debugger
+API const uint8_t* nes_vram() { return g_nes ? g_nes->ppu.vram() : nullptr; }
+API int harb_present() { return harb() ? 1 : 0; }
+API uint8_t* harb_buffer() { return g_harbBuf; }
+// type 1 frame (15360), 2 sprite page (4096), 4 mailbox (384): from harb_buffer()
+API void harb_commit(int type) {
+    nes::Mapper* m = harb();
+    if (!m) return;
+    if (type == 1) nes::harbCommitFrame(m, g_harbBuf);
+    else if (type == 2) nes::harbCommitSprites(m, g_harbBuf);
+    else if (type == 4) nes::harbCommitMailbox(m, g_harbBuf);
+}
+// the last complete pad report (8 bytes: frame, pad1, pad2, exp1, exp2, raw1, raw2, frame)
+API const uint8_t* harb_report() { nes::Mapper* m = harb(); return m ? nes::harbReport(m) : nullptr; }
+API uint32_t harb_report_seq() { nes::Mapper* m = harb(); return m ? nes::harbReportSeq(m) : 0; }
+// cart audio: n floats (32 kHz mono) from harb_buffer() viewed as float
+API void harb_push_audio(int n) {
+    nes::Mapper* m = harb();
+    if (m && n > 0 && n <= 4096) nes::harbPushAudio(m, (const float*)g_harbBuf, n);
+}
+API int harb_take_consumed() { nes::Mapper* m = harb(); return m ? nes::harbTakeConsumed(m) : 0; }
+API int harb_audio_queued() { nes::Mapper* m = harb(); return m ? nes::harbAudioQueued(m) : 0; }
+
 } // extern "C"

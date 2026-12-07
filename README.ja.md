@@ -9,7 +9,7 @@ English: [README.md](README.md)
 
 [GOROman/cluade-famicom-emu](https://github.com/GOROman/cluade-famicom-emu) をベースにしています。
 
-起動時には [kurogedelic](https://github.com/kurogedelic) 制作のオリジナルROM `nobunaga.nes` が読み込まれます。ブラウザから手持ちの `.nes` ROMを読み込むこともできます。
+起動時には [kurogedelic](https://github.com/kurogedelic) 制作のオリジナル3Dシューティング **DROVIUS**（[HARB1](#harb1-カートリッジ) カートリッジ用）が挿さっています。オリジナルROM `nobunaga.nes` も同梱しています（`?rom=assets/roms/nobunaga.nes`）。ブラウザから手持ちの `.nes` ROMを読み込むこともできます。
 
 ## コンセプト
 
@@ -69,11 +69,25 @@ web/
   ├─ sfx.js            室内効果音
   ├─ layout.js         レイアウト補助
   ├─ audio-worklet.js  APU音声再生
+  ├─ harb.js           HARB1 カートリッジのホスト（drovius.wasm を動かす）
+  ├─ drovius.wasm      DROVIUS（HARB1 の pi/harb-copter から build_web.sh で生成）
   ├─ nes.js / nes.wasm Emscripten生成物
   └─ vendor/           three.js + cannon-es
 ```
 
 エミュレータコアはC++からEmscriptenでWebAssemblyにコンパイルします。3D部分はプレーンなES Modules + `three.js` + `cannon-es` で、専用のバンドル工程はありません。
+
+## HARB1 カートリッジ
+
+HARB1 は、Raspberry Pi が毎フレーム絵を作り、カートリッジ上の RP2350B がそれを PPU に渡すファミコンカートリッジです。
+ファミコンの 6502 は 1 KiB の表示プログラムだけを動かし、カートリッジ内のメールボックスからパレット・属性・OAM を写し、NMI ごとにパッドの状態をカートリッジへ報告します。
+カートリッジは PPU A12 の立ち上がりを数えて 64 ラインごとに CHR を切り替え、フレームはダブルバッファです。
+
+ここでは `core/cartridge.cpp` の `MapperHarb` が RP2350B（ファームウェア Rev.B の famicart モード）を、`web/harb.js` が Pi を演じます。
+パッド報告が来るたびに `drovius.wasm` を1ステップ進め（ゲームは Asyncify でビルドされ、1ステップごとに巻き戻って制御を返します）、フレーム・スプライトページ・メールボックスをカートリッジに渡します。
+ゲームの音はカートリッジの音声端子を通ります。
+
+`drovius.nes` は普通の iNES イメージ（マッパー0、表示プログラムをミラー）で、ヘッダの 8〜11 バイト目に `HARB` と入っています。ほかのエミュレータでは表示テスト用カートとして動きます。
 
 ## ビルド
 
@@ -96,4 +110,4 @@ python3 -m http.server 8765
 - [three.js](https://threejs.org/) r180 — MIT
 - [cannon-es](https://github.com/pmndrs/cannon-es) 0.20 — MIT
 
-`web/assets/roms/nobunaga.nes` は © kurogedelic。その他は特記がない限りMIT Licenseです。
+`web/assets/roms/nobunaga.nes`、`web/assets/roms/drovius.nes`、`web/drovius.wasm`（DROVIUS）は © kurogedelic。その他は特記がない限りMIT Licenseです。

@@ -55,6 +55,17 @@ protected:
 
 std::unique_ptr<Mapper> loadRom(const uint8_t* data, size_t size);
 
+// HARB1 famicart (cartridge.cpp): nullptr unless m is one
+Mapper* harbMapper(Mapper* m);
+void harbCommitFrame(Mapper* m, const uint8_t* p);
+void harbCommitSprites(Mapper* m, const uint8_t* p);
+void harbCommitMailbox(Mapper* m, const uint8_t* p);
+const uint8_t* harbReport(Mapper* m);
+uint32_t harbReportSeq(Mapper* m);
+void harbPushAudio(Mapper* m, const float* s, int n);
+int harbTakeConsumed(Mapper* m);
+int harbAudioQueued(Mapper* m);
+
 // ---------------------------------------------------------------- CPU (6502)
 class CPU {
 public:
@@ -102,6 +113,7 @@ public:
     uint32_t frameCount = 0;    // frames since reset/power-on
     uint32_t framebuffer[256 * 240] = {};
     const uint8_t* paletteRam() const { return palette_; }
+    const uint8_t* vram() const { return vram_; }
     // level of the PPU→CPU NMI output (true = asserted)
     bool nmiLine() const { return (ctrl_ & 0x80) && (status_ & 0x80); }
 

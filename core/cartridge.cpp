@@ -406,6 +406,135 @@ private:
     int freqShift_ = 0;
 };
 
+// ------------------------------------------------- HARB1 famicart (display cart)
+// The HARB1 cartridge (kurogedelic/HARB1, firmware_revB "famicart" mode): a Pi renders
+// each frame and the cart's RP2350B serves it to the PPU. The CPU only runs a 1 KiB
+// display program at $FC00 (mailbox at $FD80: palette, attributes, OAM) and reports
+// the pads by writing 8 bytes to $8000-$8007 every NMI.
+// CHR: $0000-$0FFF is one 4 KiB band of the 15360-byte frame (960 tiles), switched every
+// 64 lines by counting PPU A12 rises (one per line); $1000-$1FFF is the sprite page.
+// Frames are double buffered: a new one is shown from the next frame start (the A12 gap
+// of vblank). The host (JS here, the Pi on hardware) pushes frames, sprite pages and the
+// mailbox, and reads the pad report. Cart audio: 32 kHz mono from the host.
+// iNES image: mapper 0 + "HARB" in header bytes 8-11 (other emulators run it as NROM).
+class MapperHarb : public Mapper {
+public:
+    static constexpr int FRAME = 15360, BAND = 4096, SPRITES = 4096, MAILBOX = 384;
+    static constexpr int MB_OFF = 0x180;
+    MapperHarb(std::vector<uint8_t> prg, std::vector<uint8_t> chr, Mirroring m, bool battery)
+        : Mapper(std::move(prg), std::move(chr), Mirroring::Vertical, battery) {
+        (void)m;
+        // the display program: the last 1 KiB of PRG (served at $FC00-$FFFF only, as on Rev.B)
+        for (int i = 0; i < 1024; i++) prg1k_[i] = prg_[prg_.size() - 1024 + i];
+        memset(bands_, 0, sizeof bands_);
+        memset(sprites_, 0, sizeof sprites_);
+    }
+    uint8_t cpuRead(uint16_t addr) override {
+        if (addr >= 0xFC00) return prg1k_[addr - 0xFC00];
+        if (addr >= 0x8000) return 0xFF;
+        return 0;
+    }
+    void cpuWrite(uint16_t addr, uint8_t v) override {
+        if (addr >= 0x8000 && addr < 0x8008) {
+            int i = addr - 0x8000;
+            rep_[i] = v;
+            if (i == 7 && v == rep_[0]) {
+                memcpy(report_, rep_, 8);
+                reportSeq_++;
+            }
+        }
+    }
+    uint8_t ppuRead(uint16_t addr) override {
+        addr &= 0x1FFF;
+        if (addr >= 0x1000) return sprites_[addr - 0x1000];
+        return bands_[front_][band_][addr];
+    }
+    void ppuWrite(uint16_t, uint8_t) override {}
+    // one A12 rise per rendered line (sprite fetches from $1000)
+    void scanline() override {
+        if (sinceEdge_ > 537) {          // > 300 us without an edge: vblank was here
+            edges_ = 0;
+            if (ready_) { front_ ^= 1; ready_ = false; }
+            band_ = 0;
+        }
+        sinceEdge_ = 0;
+        edges_++;
+        if (edges_ == 65) band_ = 1;
+        else if (edges_ == 129) band_ = 2;
+        else if (edges_ == 193) band_ = 3;
+    }
+    void cpuCycle() override {
+        if (sinceEdge_ < 100000) sinceEdge_++;
+        // cart audio: one 32 kHz sample every 1789773 / 32000 CPU cycles
+        audioPhase_ += 32000.0;
+        if (audioPhase_ >= 1789773.0) {
+            audioPhase_ -= 1789773.0;
+            if (audioCount_ > 0) {
+                level_ = audio_[audioRead_];
+                audioRead_ = (audioRead_ + 1) % AUDIO_CAP;
+                audioCount_--;
+            }
+            consumed_++;
+        }
+    }
+    bool hasExpansionAudio() const override { return true; }
+    int expansionChannel(int ch) const override { return ch == 0 && !expMute_[0] ? (int)(level_ * 32767.0f) : 0; }
+    float audioOut() const override { return expansionChannel(0) * expansionGain(); }
+    float expansionGain() const override { return 0.6f / 32767.0f; }
+
+    // ---- host side (packet types 1, 2, 4 and the report) ----
+    void commitFrame(const uint8_t* chr) {
+        int back = front_ ^ 1;
+        for (int b = 0; b < 4; b++) {
+            int n = b < 3 ? BAND : FRAME - 3 * BAND;
+            memcpy(bands_[back][b], chr + b * BAND, n);
+            if (n < BAND) memset(bands_[back][b] + n, 0, BAND - n);
+        }
+        ready_ = true;
+    }
+    void commitSprites(const uint8_t* page) { memcpy(sprites_, page, SPRITES); }
+    void commitMailbox(const uint8_t* mb) {
+        memcpy(prg1k_ + MB_OFF + 1, mb + 1, MAILBOX - 1);
+        prg1k_[MB_OFF] = mb[0];           // the version last: the CPU reloads on its change
+    }
+    const uint8_t* report() const { return report_; }
+    uint32_t reportSeq() const { return reportSeq_; }
+    void pushAudio(const float* s, int n) {
+        for (int i = 0; i < n && audioCount_ < AUDIO_CAP; i++) {
+            audio_[audioWrite_] = s[i];
+            audioWrite_ = (audioWrite_ + 1) % AUDIO_CAP;
+            audioCount_++;
+        }
+    }
+    // samples played since the last call (the host renders as many again)
+    int takeConsumed() { int n = consumed_; consumed_ = 0; return n; }
+    int audioQueued() const { return audioCount_; }
+
+private:
+    uint8_t prg1k_[1024];
+    uint8_t bands_[2][4][BAND];
+    uint8_t sprites_[SPRITES];
+    int front_ = 0, band_ = 0, edges_ = 0, sinceEdge_ = 100000;
+    bool ready_ = false;
+    uint8_t rep_[8] = {}, report_[8] = {};
+    uint32_t reportSeq_ = 0;
+    static constexpr int AUDIO_CAP = 8192;
+    float audio_[AUDIO_CAP] = {};
+    int audioRead_ = 0, audioWrite_ = 0, audioCount_ = 0, consumed_ = 0;
+    double audioPhase_ = 0;
+    float level_ = 0;
+};
+
+Mapper* harbMapper(Mapper* m) { return dynamic_cast<MapperHarb*>(m); }
+void harbCommitFrame(Mapper* m, const uint8_t* p) { static_cast<MapperHarb*>(m)->commitFrame(p); }
+void harbCommitSprites(Mapper* m, const uint8_t* p) { static_cast<MapperHarb*>(m)->commitSprites(p); }
+void harbCommitMailbox(Mapper* m, const uint8_t* p) { static_cast<MapperHarb*>(m)->commitMailbox(p); }
+const uint8_t* harbReport(Mapper* m) { return static_cast<MapperHarb*>(m)->report(); }
+uint32_t harbReportSeq(Mapper* m) { return static_cast<MapperHarb*>(m)->reportSeq(); }
+void harbPushAudio(Mapper* m, const float* s, int n) { static_cast<MapperHarb*>(m)->pushAudio(s, n); }
+int harbTakeConsumed(Mapper* m) { return static_cast<MapperHarb*>(m)->takeConsumed(); }
+int harbAudioQueued(Mapper* m) { return static_cast<MapperHarb*>(m)->audioQueued(); }
+
 // ---------------------------------------------------------------- ROM loader
 std::unique_ptr<Mapper> loadRom(const uint8_t* data, size_t size) {
     if (size < 16 || memcmp(data, "NES\x1A", 4) != 0) return nullptr;
@@ -433,6 +562,8 @@ std::unique_ptr<Mapper> loadRom(const uint8_t* data, size_t size) {
     std::vector<uint8_t> prg(data + offset, data + offset + prgSize);
     std::vector<uint8_t> chr(data + offset + prgSize, data + offset + prgSize + chrSize);
 
+    if (mapperNum == 0 && memcmp(data + 8, "HARB", 4) == 0 && prg.size() >= 1024)
+        return std::make_unique<MapperHarb>(std::move(prg), std::move(chr), mirror, battery);
     switch (mapperNum) {
     case 0: return std::make_unique<Mapper0>(std::move(prg), std::move(chr), mirror, battery);
     case 1: return std::make_unique<Mapper1>(std::move(prg), std::move(chr), mirror, battery);
