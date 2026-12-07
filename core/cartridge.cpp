@@ -430,7 +430,11 @@ public:
         memset(sprites_, 0, sizeof sprites_);
     }
     uint8_t cpuRead(uint16_t addr) override {
-        if (addr >= 0xFC00) return prg1k_[addr - 0xFC00];
+        if (addr >= 0xFC00) {
+            uint8_t v = prg1k_[addr - 0xFC00];
+            if (addr == 0xFE00 + 63 * 4 + 3) oamTag_ = v;   // read by OAM DMA (test probe)
+            return v;
+        }
         if (addr >= 0x8000) return 0xFF;
         return 0;
     }
@@ -446,7 +450,7 @@ public:
     }
     uint8_t ppuRead(uint16_t addr) override {
         addr &= 0x1FFF;
-        if (addr >= 0x1000) return sprites_[addr - 0x1000];
+        if (addr >= 0x1000) return sprites_[front_][addr - 0x1000];
         return bands_[front_][band_][addr];
     }
     void ppuWrite(uint16_t, uint8_t) override {}
@@ -456,12 +460,19 @@ public:
             edges_ = 0;
             if (ready_) { front_ ^= 1; ready_ = false; }
             band_ = 0;
+            // what came in during vblank goes in now, for the next frame (see commit())
+            if (held_) { held_ = false; apply(); }
         }
         sinceEdge_ = 0;
         edges_++;
         if (edges_ == 65) band_ = 1;
         else if (edges_ == 129) band_ = 2;
         else if (edges_ == 193) band_ = 3;
+        if (edges_ == 120) {              // test probe: what this frame shows
+            probe_[0] = bands_[front_][3][191 * 16];
+            probe_[1] = sprites_[front_][255 * 16];
+            probe_[2] = oamTag_;
+        }
     }
     void cpuCycle() override {
         if (sinceEdge_ < 100000) sinceEdge_++;
@@ -483,22 +494,23 @@ public:
     float expansionGain() const override { return 0.6f / 32767.0f; }
 
     // ---- host side (packet types 1, 2, 4 and the report) ----
-    void commitFrame(const uint8_t* chr) {
-        int back = front_ ^ 1;
-        for (int b = 0; b < 4; b++) {
-            int n = b < 3 ? BAND : FRAME - 3 * BAND;
-            memcpy(bands_[back][b], chr + b * BAND, n);
-            if (n < BAND) memset(bands_[back][b] + n, 0, BAND - n);
-        }
-        ready_ = true;
-    }
-    void commitSprites(const uint8_t* page) { memcpy(sprites_, page, SPRITES); }
-    void commitMailbox(const uint8_t* mb) {
-        memcpy(prg1k_ + MB_OFF + 1, mb + 1, MAILBOX - 1);
-        prg1k_[MB_OFF] = mb[0];           // the version last: the CPU reloads on its change
+    // The packets of one game step are staged, then applied together (commit()):
+    // frame and sprite page into the back buffer (shown from the next frame start, together),
+    // the mailbox into PRG (its OAM is copied by the next NMI, just before that frame start).
+    // A step that ends inside vblank, after the NMI already copied OAM, is held until the
+    // next frame start; otherwise the BG and sprite patterns would change a frame before the
+    // OAM that goes with them (the fighter would glitch and shake).
+    void stageFrame(const uint8_t* chr) { memcpy(stFrame_, chr, FRAME); stMask_ |= 1; }
+    void stageSprites(const uint8_t* page) { memcpy(stSprites_, page, SPRITES); stMask_ |= 2; }
+    void stageMailbox(const uint8_t* mb) { memcpy(stMailbox_, mb, MAILBOX); stMask_ |= 4; }
+    void commit() {
+        if (!stMask_) return;
+        if (sinceEdge_ > 200) held_ = true;   // in vblank (or rendering off): wait for the frame start
+        else apply();
     }
     const uint8_t* report() const { return report_; }
     uint32_t reportSeq() const { return reportSeq_; }
+    const uint8_t* probe() const { return probe_; }
     void pushAudio(const float* s, int n) {
         for (int i = 0; i < n && audioCount_ < AUDIO_CAP; i++) {
             audio_[audioWrite_] = s[i];
@@ -511,13 +523,39 @@ public:
     int audioQueued() const { return audioCount_; }
 
 private:
+    void apply() {
+        int back = front_ ^ 1;
+        if (stMask_ & 3) {
+            // a part not sent this step stays as it is shown now
+            if (!(stMask_ & 1)) memcpy(bands_[back], bands_[front_], sizeof bands_[0]);
+            if (!(stMask_ & 2)) memcpy(sprites_[back], sprites_[front_], SPRITES);
+            if (stMask_ & 1)
+                for (int b = 0; b < 4; b++) {
+                    int n = b < 3 ? BAND : FRAME - 3 * BAND;
+                    memcpy(bands_[back][b], stFrame_ + b * BAND, n);
+                    if (n < BAND) memset(bands_[back][b] + n, 0, BAND - n);
+                }
+            if (stMask_ & 2) memcpy(sprites_[back], stSprites_, SPRITES);
+            ready_ = true;
+        }
+        if (stMask_ & 4) {
+            memcpy(prg1k_ + MB_OFF + 1, stMailbox_ + 1, MAILBOX - 1);
+            prg1k_[MB_OFF] = stMailbox_[0];   // the version last: the CPU reloads on its change
+        }
+        stMask_ = 0;
+    }
+
     uint8_t prg1k_[1024];
     uint8_t bands_[2][4][BAND];
-    uint8_t sprites_[SPRITES];
+    uint8_t sprites_[2][SPRITES];
+    uint8_t stFrame_[FRAME], stSprites_[SPRITES], stMailbox_[MAILBOX];
+    int stMask_ = 0;
+    bool held_ = false;
     int front_ = 0, band_ = 0, edges_ = 0, sinceEdge_ = 100000;
     bool ready_ = false;
     uint8_t rep_[8] = {}, report_[8] = {};
     uint32_t reportSeq_ = 0;
+    uint8_t oamTag_ = 0, probe_[3] = {};
     static constexpr int AUDIO_CAP = 8192;
     float audio_[AUDIO_CAP] = {};
     int audioRead_ = 0, audioWrite_ = 0, audioCount_ = 0, consumed_ = 0;
@@ -526,9 +564,14 @@ private:
 };
 
 Mapper* harbMapper(Mapper* m) { return dynamic_cast<MapperHarb*>(m); }
-void harbCommitFrame(Mapper* m, const uint8_t* p) { static_cast<MapperHarb*>(m)->commitFrame(p); }
-void harbCommitSprites(Mapper* m, const uint8_t* p) { static_cast<MapperHarb*>(m)->commitSprites(p); }
-void harbCommitMailbox(Mapper* m, const uint8_t* p) { static_cast<MapperHarb*>(m)->commitMailbox(p); }
+void harbStage(Mapper* m, int type, const uint8_t* p) {
+    auto* h = static_cast<MapperHarb*>(m);
+    if (type == 1) h->stageFrame(p);
+    else if (type == 2) h->stageSprites(p);
+    else if (type == 4) h->stageMailbox(p);
+}
+void harbCommit(Mapper* m) { static_cast<MapperHarb*>(m)->commit(); }
+const uint8_t* harbProbe(Mapper* m) { return static_cast<MapperHarb*>(m)->probe(); }
 const uint8_t* harbReport(Mapper* m) { return static_cast<MapperHarb*>(m)->report(); }
 uint32_t harbReportSeq(Mapper* m) { return static_cast<MapperHarb*>(m)->reportSeq(); }
 void harbPushAudio(Mapper* m, const float* s, int n) { static_cast<MapperHarb*>(m)->pushAudio(s, n); }

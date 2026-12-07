@@ -57,9 +57,9 @@ std::unique_ptr<Mapper> loadRom(const uint8_t* data, size_t size);
 
 // HARB1 famicart (cartridge.cpp): nullptr unless m is one
 Mapper* harbMapper(Mapper* m);
-void harbCommitFrame(Mapper* m, const uint8_t* p);
-void harbCommitSprites(Mapper* m, const uint8_t* p);
-void harbCommitMailbox(Mapper* m, const uint8_t* p);
+void harbStage(Mapper* m, int type, const uint8_t* p);   // 1 frame, 2 sprite page, 4 mailbox
+void harbCommit(Mapper* m);                                // the staged packets of one step
+const uint8_t* harbProbe(Mapper* m);
 const uint8_t* harbReport(Mapper* m);
 uint32_t harbReportSeq(Mapper* m);
 void harbPushAudio(Mapper* m, const float* s, int n);

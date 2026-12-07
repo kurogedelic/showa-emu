@@ -49,6 +49,7 @@
     // HARB1 famicart (assets/roms/drovius.nes): harb.js plays the Pi's part
     harbPresent: Module._harb_present,
     harbBuffer: Module._harb_buffer,
+    harbStage: Module._harb_stage,
     harbCommit: Module._harb_commit,
     harbReport: Module._harb_report,
     harbReportSeq: Module._harb_report_seq,

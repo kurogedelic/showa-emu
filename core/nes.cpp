@@ -402,13 +402,17 @@ API const uint8_t* nes_vram() { return g_nes ? g_nes->ppu.vram() : nullptr; }
 API int harb_present() { return harb() ? 1 : 0; }
 API uint8_t* harb_buffer() { return g_harbBuf; }
 // type 1 frame (15360), 2 sprite page (4096), 4 mailbox (384): from harb_buffer()
-API void harb_commit(int type) {
+API void harb_stage(int type) {
     nes::Mapper* m = harb();
-    if (!m) return;
-    if (type == 1) nes::harbCommitFrame(m, g_harbBuf);
-    else if (type == 2) nes::harbCommitSprites(m, g_harbBuf);
-    else if (type == 4) nes::harbCommitMailbox(m, g_harbBuf);
+    if (m) nes::harbStage(m, type, g_harbBuf);
 }
+// the packets staged since the last commit belong to one game step: they show together
+API void harb_commit() {
+    nes::Mapper* m = harb();
+    if (m) nes::harbCommit(m);
+}
+// tests: tags (frame tile 959, sprite tile 255, OAM sprite 63 x) seen at line 120 of the last frame
+API const uint8_t* harb_probe() { nes::Mapper* m = harb(); return m ? nes::harbProbe(m) : nullptr; }
 // the last complete pad report (8 bytes: frame, pad1, pad2, exp1, exp2, raw1, raw2, frame)
 API const uint8_t* harb_report() { nes::Mapper* m = harb(); return m ? nes::harbReport(m) : nullptr; }
 API uint32_t harb_report_seq() { nes::Mapper* m = harb(); return m ? nes::harbReportSeq(m) : 0; }
