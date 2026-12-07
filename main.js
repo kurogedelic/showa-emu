@@ -46,6 +46,15 @@
     sramSize: Module._nes_sram_size,
     hasBattery: Module._nes_has_battery,
     setZapper: Module._nes_set_zapper,
+    // HARB1 famicart (assets/roms/drovius.nes): harb.js plays the Pi's part
+    harbPresent: Module._harb_present,
+    harbBuffer: Module._harb_buffer,
+    harbCommit: Module._harb_commit,
+    harbReport: Module._harb_report,
+    harbReportSeq: Module._harb_report_seq,
+    harbPushAudio: Module._harb_push_audio,
+    harbTakeConsumed: Module._harb_take_consumed,
+    harbAudioQueued: Module._harb_audio_queued,
   };
   window.__nes = { api, Module, frames: 0, getButtons: () => buttons };
 
@@ -1636,6 +1645,22 @@ NOP*:1A imp,3A imp,5A imp,7A imp,DA imp,FA imp,80 imm,82 imm,89 imm,C2 imm,E2 im
   window.__nes.masterGainValue = () => (masterGain ? masterGain.gain.value : null);
   window.__nes.captureWave = (c) => captureWave(c);
 
+  // ------------------------------------------------------------------ HARB1 cart
+  // drovius.wasm is the Pi half of the cartridge: one game step per pad report from the
+  // cart's display program. Loaded the first time such a cart is in; like the Pi, it keeps
+  // running through RESET and power cycles of the console.
+  let harbLink = null, harbLoading = false;
+  function pumpHarb() {
+    if (!api.harbPresent()) return;
+    if (harbLink) { harbLink.pump(); return; }
+    if (harbLoading) return;
+    harbLoading = true;
+    createHarbHost('drovius.wasm?v=' + (window.NES_VER || '0'))
+      .then((host) => { harbLink = createHarbLink(host, api, Module); })
+      .catch((e) => { console.error('[harb] drovius.wasm:', e); });
+  }
+  window.__nes.harb = () => harbLink;
+
   // ------------------------------------------------------------------ main loop
   const FRAME_MS = 1000 / 60.0988; // NTSC
   let lastTime = performance.now();
@@ -1666,6 +1691,7 @@ NOP*:1A imp,3A imp,5A imp,7A imp,DA imp,FA imp,80 imm,82 imm,89 imm,C2 imm,E2 im
         else if (f.cmd & 1) api.reset();
         api.setButtons(0, f.bits);
         api.frame();
+        pumpHarb();
         window.__nes.frames++;
         ranFrame = true;
         tasIndex++;
@@ -1690,6 +1716,7 @@ NOP*:1A imp,3A imp,5A imp,7A imp,DA imp,FA imp,80 imm,82 imm,89 imm,C2 imm,E2 im
       if (tilt !== 0) applyContacts();   // flaky contacts re-roll each burst
       api.setButtons(0, buttons | pollGamepad());
       api.runCycles(wantCycles);
+      pumpHarb();
       window.__nes.frames++;
       ranFrame = true;
 
@@ -1756,8 +1783,8 @@ NOP*:1A imp,3A imp,5A imp,7A imp,DA imp,FA imp,80 imm,82 imm,89 imm,C2 imm,E2 im
       refreshMaster();
     }
     const romQ = qs.get('rom');
-    // ROM未指定時は同梱の既定ゲームを起動 (kurogedelic 作「信長」)
-    const DEFAULT_ROM_URL = 'assets/roms/nobunaga.nes';
+    // ROM未指定時は同梱の既定ゲームを起動 (kurogedelic 作「DROVIUS」: HARB1 カートリッジ)
+    const DEFAULT_ROM_URL = 'assets/roms/drovius.nes';
     loadRomFromUrl(romQ || DEFAULT_ROM_URL);
   }
   applyLanguage();
