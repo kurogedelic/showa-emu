@@ -78,7 +78,7 @@ function createHarbLink(host, api, Module) {
   const AUDIO_TARGET = 1600;   // samples queued in the cart (50 ms at 32 kHz)
   function put(bytes, type) {
     Module.HEAPU8.set(bytes, api.harbBuffer());
-    api.harbCommit(type);
+    api.harbStage(type);
   }
   return {
     pump() {
@@ -95,6 +95,7 @@ function createHarbLink(host, api, Module) {
         if (dirty & 1) put(host.frame(), 1);
         if (dirty & 2) put(host.sprites(), 2);
         if (dirty & 4) put(host.mailbox(), 4);
+        api.harbCommit();                     // one step's packets show together
       }
       // the cart's DAC: keep it topped up to AUDIO_TARGET
       api.harbTakeConsumed();
