@@ -218,6 +218,19 @@
     const b = KEYMAP[code];
     return (drunk && SWAP[b]) ? SWAP[b] : b;
   };
+  // a small label while 8x1 attributes are on
+  function harbBadge(on) {
+    let b = document.getElementById('harb-badge');
+    if (!b) {
+      b = document.createElement('div');
+      b.id = 'harb-badge';
+      b.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:50;padding:3px 8px;border-radius:4px;' +
+        'background:rgba(0,0,0,.6);color:#fff;font:12px system-ui,sans-serif;pointer-events:none';
+      document.body.appendChild(b);
+    }
+    b.textContent = 'ATTR 8x1';
+    b.style.display = on ? 'block' : 'none';
+  }
   function toggleFullscreen() {
     if (document.fullscreenElement) document.exitFullscreen();
     else document.getElementById('app').requestFullscreen().catch(() => {});
@@ -227,6 +240,14 @@
     if (e.code === 'KeyF' && !e.repeat) { toggleFullscreen(); e.preventDefault(); return; }
     if (e.code === 'KeyR' && !e.repeat) { setResetHold(true); e.preventDefault(); return; }
     if (e.code === 'KeyD' && !e.repeat) { document.getElementById('btn-debug').click(); e.preventDefault(); return; }
+    // HARB1 cart: 8 switches the attributes between 16x16 and 8x1 (next-board idea)
+    if (e.code === 'Digit8' && !e.repeat && window.__nes && window.__nes.harb && window.__nes.harb()) {
+      const link = window.__nes.harb();
+      link.setSpan8(!link.span8);
+      harbBadge(link.span8);
+      e.preventDefault();
+      return;
+    }
     const bit = keyBit(e.code);
     if (bit) { buttons |= bit; e.preventDefault(); }
   });
@@ -1657,7 +1678,10 @@ NOP*:1A imp,3A imp,5A imp,7A imp,DA imp,FA imp,80 imm,82 imm,89 imm,C2 imm,E2 im
     if (harbLoading) return;
     harbLoading = true;
     createHarbHost('drovius.wasm?v=' + (window.NES_VER || '0'))
-      .then((host) => { harbLink = createHarbLink(host, api, Module); })
+      .then((host) => {
+        harbLink = createHarbLink(host, api, Module);
+        if (/[?&]attr=8x1\b/.test(location.search)) { harbLink.setSpan8(true); harbBadge(true); }
+      })
       .catch((e) => { console.error('[harb] drovius.wasm:', e); });
   }
   window.__nes.harb = () => harbLink;
