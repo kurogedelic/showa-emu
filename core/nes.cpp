@@ -401,7 +401,7 @@ static nes::Mapper* harb() { return (g_nes && g_nes->mapper) ? nes::harbMapper(g
 API const uint8_t* nes_vram() { return g_nes ? g_nes->ppu.vram() : nullptr; }
 API int harb_present() { return harb() ? 1 : 0; }
 API uint8_t* harb_buffer() { return g_harbBuf; }
-// type 1 frame (15360), 2 sprite page (4096), 4 mailbox (384): from harb_buffer()
+// type 1 frame (15360), 2 sprite page (4096), 4 mailbox (384), 8 spans (32 x 240): from harb_buffer()
 API void harb_stage(int type) {
     nes::Mapper* m = harb();
     if (m) nes::harbStage(m, type, g_harbBuf);

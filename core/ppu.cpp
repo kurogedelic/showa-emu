@@ -53,8 +53,10 @@ uint8_t PPU::vramRead(uint16_t addr) {
         return v;
     }
     if (addr < 0x3F00) {
+        uint8_t v;
+        if (nes_.mapper->ntRead(addr, v)) { nes_.lastPpuData = v; return v; }
         if (!nes_.ciramCeOk) return addr & 0xFF;   // nametable RAM not selected
-        uint8_t v = vram_[ntMirror(addr)];
+        v = vram_[ntMirror(addr)];
         nes_.lastPpuData = v;
         return v;
     }

@@ -27,6 +27,8 @@ public:
     virtual void ppuWrite(uint16_t addr, uint8_t v) {
         if (chrRam_) chr_[addr & 0x1FFF] = v;
     }
+    // $2000-$3EFF reads: a cart that answers them itself (CIRAM /CE held high) returns true
+    virtual bool ntRead(uint16_t, uint8_t&) { return false; }
     // Called once per scanline at PPU dot ~260 when rendering enabled (MMC3 IRQ)
     virtual void scanline() {}
     // Called once per CPU cycle (VRC-style IRQ counters, expansion audio)
@@ -57,7 +59,7 @@ std::unique_ptr<Mapper> loadRom(const uint8_t* data, size_t size);
 
 // HARB1 famicart (cartridge.cpp): nullptr unless m is one
 Mapper* harbMapper(Mapper* m);
-void harbStage(Mapper* m, int type, const uint8_t* p);   // 1 frame, 2 sprite page, 4 mailbox
+void harbStage(Mapper* m, int type, const uint8_t* p);   // 1 frame, 2 sprite page, 4 mailbox, 8 spans
 void harbCommit(Mapper* m);                                // the staged packets of one step
 const uint8_t* harbProbe(Mapper* m);
 const uint8_t* harbReport(Mapper* m);

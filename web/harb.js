@@ -42,7 +42,7 @@ async function createHarbHost(source) {
   return {
     get ended() { return ended; },
     // One game step with these pads (pad 1 | pad 2 << 8, report bit order).
-    // Returns which packets it sent: bit 0 frame, 1 sprite page, 2 mailbox.
+    // Returns which packets it sent: bit 0 frame, 1 sprite page, 2 mailbox, 3 spans.
     step(pads) {
       if (ended) return 0;
       ex.drovius_set_pads(pads);
@@ -65,6 +65,11 @@ async function createHarbHost(source) {
     frame() { return new Uint8Array(ex.memory.buffer, ex.drovius_frame(), 15360); },
     sprites() { return new Uint8Array(ex.memory.buffer, ex.drovius_sprites(), 4096); },
     mailbox() { return new Uint8Array(ex.memory.buffer, ex.drovius_mailbox(), 384); },
+    // palette per 8x1 span (32 x 240), sent while 8x1 attributes are on
+    spans() { return new Uint8Array(ex.memory.buffer, ex.drovius_spans(), 32 * 240); },
+    // 8x1 attributes (a next-board idea): the game picks a palette per 8x1 span, the cart
+    // answers the attribute fetches (core: MapperHarb::ntRead)
+    setSpan8(on) { ex.drovius_set_span8(on ? 1 : 0); },
     // n samples (32 kHz mono, n <= 4096) of the game's sound
     audio(n) { return new Float32Array(ex.memory.buffer, ex.drovius_audio(n), n); },
   };
@@ -80,7 +85,10 @@ function createHarbLink(host, api, Module) {
     Module.HEAPU8.set(bytes, api.harbBuffer());
     api.harbStage(type);
   }
+  let span8 = false;
   return {
+    get span8() { return span8; },
+    setSpan8(on) { span8 = !!on; host.setSpan8(span8); },
     pump() {
       if (!api.harbPresent() || host.ended) return 0;
       const seq = api.harbReportSeq();
@@ -95,6 +103,7 @@ function createHarbLink(host, api, Module) {
         if (dirty & 1) put(host.frame(), 1);
         if (dirty & 2) put(host.sprites(), 2);
         if (dirty & 4) put(host.mailbox(), 4);
+        if (dirty & 8) put(host.spans(), 8);
         api.harbCommit();                     // one step's packets show together
       }
       // the cart's DAC: keep it topped up to AUDIO_TARGET

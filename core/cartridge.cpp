@@ -419,7 +419,7 @@ private:
 // iNES image: mapper 0 + "HARB" in header bytes 8-11 (other emulators run it as NROM).
 class MapperHarb : public Mapper {
 public:
-    static constexpr int FRAME = 15360, BAND = 4096, SPRITES = 4096, MAILBOX = 384;
+    static constexpr int FRAME = 15360, BAND = 4096, SPRITES = 4096, MAILBOX = 384, SPANS = 32 * 240;
     static constexpr int MB_OFF = 0x180;
     MapperHarb(std::vector<uint8_t> prg, std::vector<uint8_t> chr, Mirroring m, bool battery)
         : Mapper(std::move(prg), std::move(chr), Mirroring::Vertical, battery) {
@@ -454,6 +454,19 @@ public:
         return bands_[front_][band_][addr];
     }
     void ppuWrite(uint16_t, uint8_t) override {}
+    // 8x1 attributes (next-board idea; on Rev.B it needs the CIRAM /CE and PPU /OE mods):
+    // while the frame shown came with spans, the cart answers the attribute fetches, one
+    // span after another. After a line's A12 rise the PPU fetches 34 tiles: 2 for the next
+    // line's start, then 32 more (the last 2 are not shown). Every quadrant gets the span's
+    // palette, so the 8 dots of the tile take it. Nametable bytes stay in CIRAM (unchanged).
+    bool ntRead(uint16_t addr, uint8_t& v) override {
+        if (!spanOn_[front_] || (addr & 0x3FF) < 0x3C0) return false;
+        int line = edges_ - 1, k = atCount_++;
+        uint8_t p = 0;
+        if (line >= 0 && line < 240 && k < 32) p = spans_[front_][line * 32 + k] & 3;
+        v = p * 0x55;
+        return true;
+    }
     // one A12 rise per rendered line (sprite fetches from $1000)
     void scanline() override {
         if (sinceEdge_ > 537) {          // > 300 us without an edge: vblank was here
@@ -465,6 +478,11 @@ public:
         }
         sinceEdge_ = 0;
         edges_++;
+        if (edges_ == 120) {              // test probe: 8x1 on, attribute fetches in the last line
+            probe_[3] = spanOn_[front_];
+            probe_[4] = (uint8_t)atCount_;
+        }
+        atCount_ = 0;
         if (edges_ == 65) band_ = 1;
         else if (edges_ == 129) band_ = 2;
         else if (edges_ == 193) band_ = 3;
@@ -503,6 +521,7 @@ public:
     void stageFrame(const uint8_t* chr) { memcpy(stFrame_, chr, FRAME); stMask_ |= 1; }
     void stageSprites(const uint8_t* page) { memcpy(stSprites_, page, SPRITES); stMask_ |= 2; }
     void stageMailbox(const uint8_t* mb) { memcpy(stMailbox_, mb, MAILBOX); stMask_ |= 4; }
+    void stageSpans(const uint8_t* s) { memcpy(stSpans_, s, SPANS); stMask_ |= 8; }
     void commit() {
         if (!stMask_) return;
         if (sinceEdge_ > 200) held_ = true;   // in vblank (or rendering off): wait for the frame start
@@ -529,6 +548,14 @@ private:
             // a part not sent this step stays as it is shown now
             if (!(stMask_ & 1)) memcpy(bands_[back], bands_[front_], sizeof bands_[0]);
             if (!(stMask_ & 2)) memcpy(sprites_[back], sprites_[front_], SPRITES);
+            // spans go with their frame; a frame sent without them is shown with 16x16 attributes
+            if (stMask_ & 1) {
+                spanOn_[back] = (stMask_ & 8) != 0;
+                if (spanOn_[back]) memcpy(spans_[back], stSpans_, SPANS);
+            } else {
+                spanOn_[back] = spanOn_[front_];
+                memcpy(spans_[back], spans_[front_], SPANS);
+            }
             if (stMask_ & 1)
                 for (int b = 0; b < 4; b++) {
                     int n = b < 3 ? BAND : FRAME - 3 * BAND;
@@ -548,14 +575,17 @@ private:
     uint8_t prg1k_[1024];
     uint8_t bands_[2][4][BAND];
     uint8_t sprites_[2][SPRITES];
-    uint8_t stFrame_[FRAME], stSprites_[SPRITES], stMailbox_[MAILBOX];
+    uint8_t stFrame_[FRAME], stSprites_[SPRITES], stMailbox_[MAILBOX], stSpans_[SPANS];
+    uint8_t spans_[2][SPANS] = {};
+    bool spanOn_[2] = {};
+    int atCount_ = 0;
     int stMask_ = 0;
     bool held_ = false;
     int front_ = 0, band_ = 0, edges_ = 0, sinceEdge_ = 100000;
     bool ready_ = false;
     uint8_t rep_[8] = {}, report_[8] = {};
     uint32_t reportSeq_ = 0;
-    uint8_t oamTag_ = 0, probe_[3] = {};
+    uint8_t oamTag_ = 0, probe_[5] = {};
     static constexpr int AUDIO_CAP = 8192;
     float audio_[AUDIO_CAP] = {};
     int audioRead_ = 0, audioWrite_ = 0, audioCount_ = 0, consumed_ = 0;
@@ -569,6 +599,7 @@ void harbStage(Mapper* m, int type, const uint8_t* p) {
     if (type == 1) h->stageFrame(p);
     else if (type == 2) h->stageSprites(p);
     else if (type == 4) h->stageMailbox(p);
+    else if (type == 8) h->stageSpans(p);
 }
 void harbCommit(Mapper* m) { static_cast<MapperHarb*>(m)->commit(); }
 const uint8_t* harbProbe(Mapper* m) { return static_cast<MapperHarb*>(m)->probe(); }
